@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
-import { logAuthError } from '@/lib/diagnostics';
+import { logAuthError, classifyDatabaseError } from '@/lib/diagnostics';
 
 const updateProfileSchema = z.object({
   name: z
@@ -107,10 +107,18 @@ export async function GET() {
       user: formatSafeUser(user),
     });
   } catch (error) {
+    const dbError = classifyDatabaseError(error);
     const correlationId = logAuthError({ route: '/api/auth/me [GET]', error });
     return NextResponse.json(
-      { success: false, error: 'Failed to retrieve user profile.', correlationId },
-      { status: 500 }
+      {
+        success: false,
+        error:
+          dbError.status === 503
+            ? dbError.safeMessage
+            : 'Failed to retrieve user profile.',
+        correlationId,
+      },
+      { status: dbError.status }
     );
   }
 }
@@ -280,10 +288,18 @@ export async function PUT(request) {
       user: formatSafeUser(updatedUser),
     });
   } catch (error) {
+    const dbError = classifyDatabaseError(error);
     const correlationId = logAuthError({ route: '/api/auth/me [PUT]', error });
     return NextResponse.json(
-      { success: false, error: 'Failed to update profile.', correlationId },
-      { status: 500 }
+      {
+        success: false,
+        error:
+          dbError.status === 503
+            ? dbError.safeMessage
+            : 'Failed to update profile.',
+        correlationId,
+      },
+      { status: dbError.status }
     );
   }
 }

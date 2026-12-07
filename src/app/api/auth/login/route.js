@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { rateLimit, getClientIp } from '@/lib/rateLimit';
-import { logAuthError } from '@/lib/diagnostics';
+import { logAuthError, classifyDatabaseError } from '@/lib/diagnostics';
 import { ROLES } from '@/lib/permissions';
 
 // Login rate limit: 10 attempts per IP per 15 minutes (brute-force protection)
@@ -127,7 +127,20 @@ export async function POST(request) {
       redirectUrl,
     });
   } catch (error) {
+    const dbError = classifyDatabaseError(error);
     const correlationId = logAuthError({ route: '/api/auth/login', error });
+
+    if (dbError.status === 503) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Sign-in service is temporarily unavailable due to database connectivity. Please try again shortly.',
+          correlationId,
+        },
+        { status: 503 }
+      );
+    }
+
     return NextResponse.json(
       {
         success: false,

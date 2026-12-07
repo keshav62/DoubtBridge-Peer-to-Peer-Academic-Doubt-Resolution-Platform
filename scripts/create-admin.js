@@ -106,13 +106,25 @@ async function main() {
   }
 
   // Ensure DATABASE_URL is available
-  if (!process.env.DATABASE_URL) {
+  if (!process.env.DATABASE_URL && !process.env.DIRECT_URL) {
     console.error('\x1b[31m[ERROR]\x1b[0m DATABASE_URL environment variable is not defined.');
     console.error('Please verify your .env file or environment configuration.');
     process.exit(1);
   }
 
+  let datasourceUrl = process.env.DATABASE_URL || process.env.DIRECT_URL;
+  try {
+    const parsedUrl = new URL(datasourceUrl);
+    if (!parsedUrl.searchParams.has('connect_timeout')) {
+      parsedUrl.searchParams.set('connect_timeout', '30');
+    }
+    datasourceUrl = parsedUrl.toString();
+  } catch {
+    // Keep original URL string if custom format
+  }
+
   const prisma = new PrismaClient({
+    datasources: { db: { url: datasourceUrl } },
     log: ['error'],
   });
 
@@ -187,9 +199,8 @@ async function main() {
     // 5. Atomic database update + audit log entry
     console.log(`\nPromoting user ${user.email} to ADMIN...`);
 
-    const result = await prisma.$transaction(async (tx) => {
-      // Update role
-      const updatedUser = await tx.user.update({
+    const [result] = await prisma.$transaction([
+      prisma.user.update({
         where: { id: user.id },
         data: { role: 'ADMIN' },
         select: {
@@ -199,10 +210,8 @@ async function main() {
           role: true,
           updatedAt: true,
         },
-      });
-
-      // Write an immutable audit log record
-      await tx.auditLog.create({
+      }),
+      prisma.auditLog.create({
         data: {
           actorName: 'CLI Admin Bootstrap',
           actorRole: 'SYSTEM',
@@ -217,10 +226,8 @@ async function main() {
             promotedAt: new Date().toISOString(),
           }),
         },
-      });
-
-      return updatedUser;
-    });
+      }),
+    ]);
 
     console.log(`
 \x1b[32m✔ SUCCESS:\x1b[0m User has been successfully promoted to \x1b[1mADMIN\x1b[0m!

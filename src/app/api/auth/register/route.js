@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/session';
 import { sanitisePublicRole, ROLES } from '@/lib/permissions';
 import { rateLimit, getClientIp } from '@/lib/rateLimit';
-import { logAuthError } from '@/lib/diagnostics';
+import { logAuthError, classifyDatabaseError } from '@/lib/diagnostics';
 
 // Registration rate limit: 5 registrations per IP per 15 minutes
 const REGISTER_MAX = 5;
@@ -153,12 +153,29 @@ export async function POST(request) {
   } catch (error) {
     if (error.code === 'P2002') {
       return NextResponse.json(
-        { success: false, errors: ['An account with this email already exists.'] },
+        {
+          success: false,
+          error: 'An account with this email already exists.',
+          errors: ['An account with this email already exists.'],
+        },
         { status: 409 }
       );
     }
 
+    const dbError = classifyDatabaseError(error);
     const correlationId = logAuthError({ route: '/api/auth/register', error });
+
+    if (dbError.status === 503) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Registration service is temporarily unavailable due to database connectivity. Please try again shortly.',
+          correlationId,
+        },
+        { status: 503 }
+      );
+    }
+
     return NextResponse.json(
       {
         success: false,
